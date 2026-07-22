@@ -40,7 +40,30 @@ xcodebuild -resolvePackageDependencies \
 echo "==> Archiving $APP_NAME"
 # Ad-hoc signing works on CI without an Apple Developer account.
 # Pass DEVELOPMENT_TEAM / CODE_SIGN_IDENTITY via the environment to use real signing.
+# Override Automatic signing from the Xcode project so Xcode 26 on macos-26
+# runners does not try to provision a development team.
 CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:--}"
+SIGN_ARGS=(
+  CODE_SIGN_IDENTITY="$CODE_SIGN_IDENTITY"
+  CODE_SIGN_STYLE=Manual
+  DEVELOPMENT_TEAM=
+  CODE_SIGNING_ALLOWED=YES
+  CODE_SIGNING_REQUIRED=YES
+  ENABLE_HARDENED_RUNTIME=YES
+  OTHER_CODE_SIGN_FLAGS="--timestamp=none"
+)
+if [[ "$CODE_SIGN_IDENTITY" != "-" ]]; then
+  SIGN_ARGS=(
+    CODE_SIGN_IDENTITY="$CODE_SIGN_IDENTITY"
+    CODE_SIGNING_ALLOWED=YES
+    CODE_SIGNING_REQUIRED=YES
+    ENABLE_HARDENED_RUNTIME=YES
+  )
+  if [[ -n "${DEVELOPMENT_TEAM:-}" ]]; then
+    SIGN_ARGS+=(DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM")
+  fi
+fi
+
 xcodebuild archive \
   -project "$PROJECT" \
   -scheme "$SCHEME" \
@@ -51,11 +74,7 @@ xcodebuild archive \
   MARKETING_VERSION="$VERSION" \
   CURRENT_PROJECT_VERSION="${CURRENT_PROJECT_VERSION:-$VERSION}" \
   ONLY_ACTIVE_ARCH=NO \
-  CODE_SIGN_IDENTITY="$CODE_SIGN_IDENTITY" \
-  CODE_SIGNING_ALLOWED=YES \
-  CODE_SIGNING_REQUIRED=YES \
-  ENABLE_HARDENED_RUNTIME=YES \
-  OTHER_CODE_SIGN_FLAGS="--timestamp=none"
+  "${SIGN_ARGS[@]}"
 
 APP_PATH="$ARCHIVE_PATH/Products/Applications/$APP_NAME.app"
 if [[ ! -d "$APP_PATH" ]]; then

@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build-and-release:
     name: Build macOS DMG
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
 
     steps:
@@ -27,10 +27,23 @@ jobs:
 
       - name: Select Xcode
         run: |
-          # Prefer the newest available Xcode 16+ toolchain on the runner.
-          sudo xcode-select -s /Applications/Xcode.app
+          set -euo pipefail
+          # macos-26 ships Xcode 26.x; /Applications/Xcode.app tracks the image default.
+          if [[ -d /Applications/Xcode.app ]]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          else
+            LATEST="$(ls -1d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)"
+            if [[ -z "${LATEST}" ]]; then
+              echo "No Xcode.app found on runner" >&2
+              ls /Applications | grep -i xcode || true
+              exit 1
+            fi
+            sudo xcode-select -s "${LATEST}"
+          fi
           xcodebuild -version
+          xcodebuild -showsdks | grep macosx || true
           sw_vers
+          uname -m
 
       - name: Resolve version
         id: version
