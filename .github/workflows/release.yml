@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build and release (e.g. 1.0.0). Defaults to MARKETING_VERSION from the Xcode project."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    name: Build macOS DMG
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          # Prefer the newest available Xcode 16+ toolchain on the runner.
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+          sw_vers
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ inputs.version }}" ]]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="$(sed -n 's/.*MARKETING_VERSION = \([^;]*\);.*/\1/p' MecoSerial.xcodeproj/project.pbxproj | head -1)"
+          fi
+          VERSION="${VERSION#v}"
+          if [[ -z "${VERSION}" ]]; then
+            echo "Unable to determine version" >&2
+            exit 1
+          fi
+          if [[ ! "${VERSION}" =~ ^[0-9]+(\.[0-9]+)*([.-][A-Za-z0-9]+)*$ ]]; then
+            echo "Invalid version: ${VERSION}" >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: ${VERSION}"
+
+      - name: Package DMG
+        env:
+          MECO_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          chmod +x Scripts/package-dmg.sh
+          Scripts/package-dmg.sh "$MECO_VERSION"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MecoSerial-${{ steps.version.outputs.version }}
+          path: |
+            build/MecoSerial-${{ steps.version.outputs.version }}.dmg
+            build/MecoSerial-${{ steps.version.outputs.version }}.dmg.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          DMG="build/MecoSerial-${VERSION}.dmg"
+          SHA="build/MecoSerial-${VERSION}.dmg.sha256"
+          NOTES="$(mktemp)"
+          {
+            echo "## MecoSerial ${VERSION}"
+            echo
+            echo "### Downloads"
+            echo
+            echo "- \`MecoSerial-${VERSION}.dmg\` — macOS app (drag to Applications)"
+            echo
+            echo "### SHA-256"
+            echo
+            echo '```'
+            cat "$SHA"
+            echo '```'
+            echo
+            echo "### Notes"
+            echo
+            echo "- Requires macOS 13+"
+            echo "- The app is ad-hoc signed for CI distribution. Gatekeeper may prompt on first launch; right-click → Open if needed."
+            echo "- Not sandboxed (required for serial device access)."
+          } > "$NOTES"
+
+          gh release create "$TAG" \
+            --title "MecoSerial ${VERSION}" \
+            --notes-file "$NOTES" \
+            --target "$GITHUB_SHA" \
+            "$DMG" \
+            "$SHA"

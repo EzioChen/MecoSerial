@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "meco-serial": {
+      "command": "/absolute/path/to/meco-serial-mcp"
+    }
+  }
+}

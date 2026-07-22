@@ -1,0 +1,22 @@
+# macOS
+.DS_Store
+
+# Xcode / Swift
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcuserstate
+*.xcuserdatad
+xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Cursor — ignore local state by default; allowlist shared project config
+.cursor/*
+!.cursor/mcp.json.example
+!.cursor/rules/
+!.cursor/rules/**
