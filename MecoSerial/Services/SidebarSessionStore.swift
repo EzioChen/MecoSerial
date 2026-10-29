@@ -30,7 +30,6 @@ final class SidebarSessionStore: ObservableObject {
 
         let settings = DeviceSettingsStore.shared.settings(for: port.id)
         let controller = ConnectionController(port: port, settings: settings)
-        controller.prepare()
 
         let session = Session(id: UUID(), port: port, controller: controller)
         sessions.append(session)

@@ -2,7 +2,7 @@ import GhosttyTerminal
 import SwiftUI
 
 /// Terminal + toolbar for an existing `ConnectionController`.
-/// Lifecycle (`prepare` / `shutdown`) is owned by the parent.
+/// Lifecycle (`shutdown`) is owned by the parent.
 struct ConnectionContentView: View {
     @ObservedObject var controller: ConnectionController
     @FocusState private var terminalFocused: Bool
@@ -34,7 +34,6 @@ struct ConnectionView: View {
             .navigationTitle(controller.port.displayName)
             .onAppear {
                 SessionRegistry.shared.register(id: sessionID, port: controller.port, controller: controller)
-                controller.prepare()
             }
             .onDisappear {
                 SessionRegistry.shared.unregister(id: sessionID)

@@ -10,7 +10,6 @@ final class ConnectionController: ObservableObject {
     @Published var baudRate: Int
     @Published private(set) var isLogging = false
     @Published private(set) var lastLogFilePath: String?
-    @Published private(set) var isTerminalReady = false
 
     let port: SerialPort
     let terminalState: TerminalViewState
@@ -19,11 +18,7 @@ final class ConnectionController: ObservableObject {
     private let serialSession: SerialSession
     private let settingsStore = DeviceSettingsStore.shared
     private let logger = SessionLogger()
-    private let terminalReadySignal = TerminalReadySignal()
-    private var pendingRX = Data()
     private var shouldBeConnected = false
-    private var readinessPollTask: Task<Void, Never>?
-    private let maxPendingRXBytes = 256 * 1024
     private let mcpRXBuffer = MCPRXBuffer()
 
     var mcpBufferedByteCount: Int {
@@ -42,14 +37,12 @@ final class ConnectionController: ObservableObject {
         self.baudRate = initialSettings.baudRate
         serialSession = SerialSession(path: port.path, settings: initialSettings)
 
-        let readySignal = terminalReadySignal
+        // receive() buffers output until Ghostty attaches a surface.
         terminalSession = InMemoryTerminalSession(
             write: { [serialSession] data in
                 serialSession.write(data)
             },
-            resize: { _ in
-                readySignal.fire()
-            }
+            resize: { _ in }
         )
 
         // Opaque bg: transparent Ghostty leaves stale glyphs on partial redraws.
@@ -78,17 +71,6 @@ final class ConnectionController: ObservableObject {
                 }
             }
         )
-
-        terminalReadySignal.handler = { [weak self] in
-            Task { @MainActor in
-                self?.markTerminalReady()
-            }
-        }
-    }
-
-    /// Prepares the terminal surface without opening the serial port.
-    func prepare() {
-        startReadinessPolling()
     }
 
     func start() {
@@ -97,14 +79,12 @@ final class ConnectionController: ObservableObject {
         serialSession.applySettings(latest)
         shouldBeConnected = true
         connectionError = nil
-        startReadinessPolling()
         openIfDesired()
     }
 
     func stop() {
         shouldBeConnected = false
         serialSession.close()
-        pendingRX.removeAll(keepingCapacity: false)
     }
 
     /// Clears the local screen and scrollback; nothing is sent to the device.
@@ -212,15 +192,12 @@ final class ConnectionController: ObservableObject {
 
     func shutdown() {
         shouldBeConnected = false
-        readinessPollTask?.cancel()
-        readinessPollTask = nil
         serialSession.close()
         if isLogging {
             stopLoggingAndSave()
         } else {
             logger.discard()
         }
-        pendingRX.removeAll(keepingCapacity: false)
         mcpRXBuffer.clear()
     }
 
@@ -254,49 +231,10 @@ final class ConnectionController: ObservableObject {
         serialSession.open()
     }
 
-    private func startReadinessPolling() {
-        guard readinessPollTask == nil, !isTerminalReady else { return }
-        readinessPollTask = Task { @MainActor [weak self] in
-            // Ghostty attaches its surface asynchronously; poll until readable.
-            for _ in 0 ..< 100 {
-                guard let self, !Task.isCancelled else { return }
-                if self.isTerminalReady { return }
-                if self.terminalSession.readViewportText() != nil {
-                    self.markTerminalReady()
-                    return
-                }
-                try? await Task.sleep(nanoseconds: 50_000_000)
-            }
-        }
-    }
-
-    private func markTerminalReady() {
-        guard !isTerminalReady else { return }
-        isTerminalReady = true
-        readinessPollTask?.cancel()
-        readinessPollTask = nil
-        flushPendingRX()
-    }
-
     private func handleReceive(_ data: Data) {
         logger.logRX(data)
         mcpRXBuffer.append(data)
-
-        guard isTerminalReady else {
-            pendingRX.append(data)
-            if pendingRX.count > maxPendingRXBytes {
-                pendingRX = Data(pendingRX.suffix(maxPendingRXBytes))
-            }
-            return
-        }
-
         terminalSession.receive(data)
-    }
-
-    private func flushPendingRX() {
-        guard !pendingRX.isEmpty else { return }
-        terminalSession.receive(pendingRX)
-        pendingRX.removeAll(keepingCapacity: false)
     }
 
     private func defaultLogFileName() -> String {
@@ -314,15 +252,5 @@ final class ConnectionController: ObservableObject {
             return url
         }
         return url.appendingPathExtension("log")
-    }
-}
-
-/// Bridges Ghostty resize callbacks into ConnectionController without capturing
-/// `self` during initialization.
-private final class TerminalReadySignal: @unchecked Sendable {
-    var handler: (() -> Void)?
-
-    func fire() {
-        handler?()
     }
 }
