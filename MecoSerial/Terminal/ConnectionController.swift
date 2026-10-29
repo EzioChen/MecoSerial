@@ -59,6 +59,11 @@ final class ConnectionController: ObservableObject {
         terminalState.configuration = TerminalSurfaceOptions(
             backend: .inMemory(terminalSession)
         )
+        terminalState.makePlatformView = { [weak self] in
+            let view = SerialAppTerminalView(frame: .zero)
+            view.onClearTerminal = { self?.resetTerminal() }
+            return view
+        }
 
         serialSession.setHandlers(
             receive: { [weak self] data in
@@ -102,9 +107,10 @@ final class ConnectionController: ObservableObject {
         pendingRX.removeAll(keepingCapacity: false)
     }
 
+    /// Clears the local screen and scrollback; nothing is sent to the device.
     func resetTerminal() {
         if !terminalState.performBindingAction("clear_screen") {
-            _ = terminalState.send("\u{0c}")
+            terminalSession.receive("\u{1b}[H\u{1b}[2J\u{1b}[3J")
         }
     }
 

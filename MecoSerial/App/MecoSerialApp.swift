@@ -1,4 +1,3 @@
-import GhosttyTerminal
 import SwiftUI
 
 @main

@@ -26,7 +26,7 @@
 ## Requirements
 
 - macOS 13+
-- Xcode 16+
+- Xcode 26+
 
 ## Build
 

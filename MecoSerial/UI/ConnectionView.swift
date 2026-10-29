@@ -1,3 +1,4 @@
+import GhosttyTerminal
 import SwiftUI
 
 /// Terminal + toolbar for an existing `ConnectionController`.
@@ -10,12 +11,9 @@ struct ConnectionContentView: View {
         VStack(spacing: 0) {
             ConnectionToolbar(controller: controller)
 
-            SerialTerminalSurfaceView(
-                context: controller.terminalState,
-                onClearTerminal: { controller.resetTerminal() }
-            )
-            .terminalFocusOnAppear($terminalFocused)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TerminalSurfaceView(context: controller.terminalState)
+                .terminalFocusOnAppear($terminalFocused)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 640)
     }
