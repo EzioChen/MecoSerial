@@ -32,9 +32,6 @@ struct SidebarRootView: View {
                 sessions.open(port)
             }
         }
-        .onChange(of: enumerator.ports) { ports in
-            sessions.prune(availablePorts: ports)
-        }
         .onDisappear {
             sessions.closeAll()
         }
@@ -63,7 +60,7 @@ struct SidebarRootView: View {
                 get: { sessions.selectedSession?.port.id },
                 set: { portID in
                     guard let portID,
-                          let port = enumerator.ports.first(where: { $0.id == portID })
+                          let port = listedPorts.first(where: { $0.id == portID })
                     else { return }
                     sessions.open(port)
                 }
@@ -75,6 +72,7 @@ struct SidebarRootView: View {
                                 port: port,
                                 settingsSummary: settingsStore.settings(for: port.id).summary,
                                 controller: sessions.sessions.first { $0.port.id == port.id }?.controller,
+                                isPresent: enumerator.ports.contains { $0.id == port.id },
                                 onSettings: { settingsPort = port }
                             )
                             .tag(port.id)
@@ -135,8 +133,18 @@ struct SidebarRootView: View {
         }
     }
 
+    /// Present adapters plus any whose device went away while a session is
+    /// open, so a resetting device keeps its row and tab.
+    private var listedPorts: [SerialPort] {
+        let presentIDs = Set(enumerator.ports.map(\.id))
+        let departed = sessions.sessions
+            .map(\.port)
+            .filter { !presentIDs.contains($0.id) }
+        return enumerator.ports + departed
+    }
+
     private func ports(for transport: SerialTransport) -> [SerialPort] {
-        enumerator.ports
+        listedPorts
             .filter { $0.transport == transport }
             .sorted {
                 $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
@@ -148,6 +156,7 @@ private struct SidebarPortRow: View {
     let port: SerialPort
     let settingsSummary: String
     let controller: ConnectionController?
+    let isPresent: Bool
     let onSettings: () -> Void
 
     var body: some View {
@@ -161,10 +170,14 @@ private struct SidebarPortRow: View {
                 Text(port.displayName)
                     .font(.body.weight(.medium))
                     .lineLimit(1)
+                    .foregroundStyle(isPresent ? .primary : .secondary)
 
                 HStack(spacing: 6) {
                     if let controller {
-                        SessionStatusBadge(controller: controller, idleLabel: "Open")
+                        SessionStatusBadge(
+                            controller: controller,
+                            idleLabel: isPresent ? "Open" : "Disconnected"
+                        )
                     } else {
                         Text(port.transport.title)
                             .font(.caption2)
@@ -207,12 +220,18 @@ private struct SessionStatusBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Circle()
-                .fill(controller.isConnected ? Color.green : Color.secondary.opacity(0.45))
+                .fill(controller.statusColor)
                 .frame(width: 6, height: 6)
-            Text(controller.isConnected ? "Connected" : idleLabel)
+            Text(label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var label: String {
+        if controller.isConnected { return "Connected" }
+        if controller.isWaitingForDevice { return "Waiting for device" }
+        return idleLabel
     }
 }
 
@@ -252,7 +271,7 @@ private struct SessionTab: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(controller.isConnected ? Color.green : Color.secondary.opacity(0.45))
+                .fill(controller.statusColor)
                 .frame(width: 7, height: 7)
 
             Text(title)
@@ -279,5 +298,13 @@ private struct SessionTab: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .onTapGesture(perform: onSelect)
+    }
+}
+
+private extension ConnectionController {
+    var statusColor: Color {
+        if isConnected { return .green }
+        if isWaitingForDevice { return .orange }
+        return .secondary.opacity(0.45)
     }
 }

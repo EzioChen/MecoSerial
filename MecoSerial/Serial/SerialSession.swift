@@ -23,9 +23,21 @@ enum SerialSessionError: LocalizedError {
     }
 }
 
+enum SerialSessionState: Sendable, Equatable {
+    case connected
+    /// Started but the port is not usable yet (unplugged, re-enumerating,
+    /// busy); the session keeps retrying until closed.
+    case waiting(String?)
+    case closed(String?)
+}
+
 final class SerialSession: @unchecked Sendable {
     typealias ReceiveHandler = @Sendable (Data) -> Void
-    typealias StateHandler = @Sendable (Bool, String?) -> Void
+    typealias StateHandler = @Sendable (SerialSessionState) -> Void
+
+    /// How often a started session checks for its device node. Short so a
+    /// re-enumerated device is reopened in time to catch its boot output.
+    private static let watchInterval: DispatchTimeInterval = .milliseconds(50)
 
     let path: String
 
@@ -36,6 +48,9 @@ final class SerialSession: @unchecked Sendable {
     private var receiveHandler: ReceiveHandler?
     private var stateHandler: StateHandler?
     private var isOpen = false
+    private var wantsOpen = false
+    private var watchTimer: DispatchSourceTimer?
+    private var lastReportedState: SerialSessionState?
 
     init(path: String, settings: DeviceSettings = .default) {
         self.path = path
@@ -58,15 +73,22 @@ final class SerialSession: @unchecked Sendable {
         }
     }
 
+    /// Opens the port and keeps it open: if the device disappears or cannot
+    /// be opened yet, the session waits and reopens it when it comes back.
     func open() {
         queue.async {
-            self.openLocked()
+            self.wantsOpen = true
+            self.startWatchingLocked()
+            self.attemptOpenLocked()
         }
     }
 
     func close() {
         queue.async {
-            self.closeLocked(report: true)
+            self.wantsOpen = false
+            self.stopWatchingLocked()
+            self.closeLocked()
+            self.reportState(.closed(nil))
         }
     }
 
@@ -89,7 +111,7 @@ final class SerialSession: @unchecked Sendable {
             do {
                 try self.applyLineSettingsLocked()
             } catch {
-                self.reportState(isConnected: self.isOpen, error: error.localizedDescription)
+                self.stopLocked(error: error.localizedDescription)
             }
         }
     }
@@ -108,8 +130,7 @@ final class SerialSession: @unchecked Sendable {
                         buffer.count - offset
                     )
                     if written < 0 {
-                        self.reportState(isConnected: false, error: String(cString: strerror(errno)))
-                        self.closeLocked(report: false)
+                        self.lostConnectionLocked(error: String(cString: strerror(errno)))
                         return
                     }
                     offset += written
@@ -130,12 +151,13 @@ final class SerialSession: @unchecked Sendable {
         queue.sync { isOpen }
     }
 
-    private func openLocked() {
-        closeLocked(report: false)
+    private func attemptOpenLocked() {
+        guard wantsOpen, !isOpen else { return }
 
         let fd = Darwin.open(path, O_RDWR | O_NOCTTY | O_NONBLOCK)
         guard fd >= 0 else {
-            reportState(isConnected: false, error: String(cString: strerror(errno)))
+            // Missing or busy device: keep waiting for it.
+            reportState(.waiting(String(cString: strerror(errno))))
             return
         }
 
@@ -144,8 +166,9 @@ final class SerialSession: @unchecked Sendable {
         do {
             try applyLineSettingsLocked()
         } catch {
-            closeLocked(report: false)
-            reportState(isConnected: false, error: error.localizedDescription)
+            // Bad line settings will not fix themselves; retrying would only
+            // reopen the port 20 times a second.
+            stopLocked(error: error.localizedDescription)
             return
         }
 
@@ -163,16 +186,15 @@ final class SerialSession: @unchecked Sendable {
         source.resume()
         readSource = source
         isOpen = true
-        reportState(isConnected: true, error: nil)
+        reportState(.connected)
     }
 
-    private func closeLocked(report: Bool) {
+    private func closeLocked() {
         let source = readSource
         readSource = nil
 
         let fd = fileDescriptor
         fileDescriptor = -1
-        let wasOpen = isOpen
         isOpen = false
 
         source?.cancel()
@@ -180,9 +202,48 @@ final class SerialSession: @unchecked Sendable {
         if fd >= 0 {
             Darwin.close(fd)
         }
+    }
 
-        if report, wasOpen {
-            reportState(isConnected: false, error: nil)
+    /// The open port failed underneath us (device unplugged or reset).
+    private func lostConnectionLocked(error: String?) {
+        closeLocked()
+        reportState(wantsOpen ? .waiting(error) : .closed(error))
+    }
+
+    /// Gives up on the port until the next `open()`.
+    private func stopLocked(error: String?) {
+        wantsOpen = false
+        stopWatchingLocked()
+        closeLocked()
+        reportState(.closed(error))
+    }
+
+    private func startWatchingLocked() {
+        guard watchTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + Self.watchInterval, repeating: Self.watchInterval)
+        timer.setEventHandler { [weak self] in
+            self?.watchTick()
+        }
+        timer.resume()
+        watchTimer = timer
+    }
+
+    private func stopWatchingLocked() {
+        watchTimer?.cancel()
+        watchTimer = nil
+    }
+
+    private func watchTick() {
+        guard wantsOpen else { return }
+        let present = access(path, F_OK) == 0
+        if isOpen {
+            // A vanished device does not always surface as a read error.
+            if !present {
+                lostConnectionLocked(error: "Device disconnected")
+            }
+        } else if present {
+            attemptOpenLocked()
         }
     }
 
@@ -201,8 +262,7 @@ final class SerialSession: @unchecked Sendable {
                 if errno == EAGAIN || errno == EINTR {
                     break
                 }
-                reportState(isConnected: false, error: String(cString: strerror(errno)))
-                closeLocked(report: false)
+                lostConnectionLocked(error: String(cString: strerror(errno)))
                 break
             }
         }
@@ -278,7 +338,11 @@ final class SerialSession: @unchecked Sendable {
         }
     }
 
-    private func reportState(isConnected: Bool, error: String?) {
-        stateHandler?(isConnected, error)
+    /// Reports only changes, so a waiting session retrying every tick does
+    /// not flood the main thread.
+    private func reportState(_ state: SerialSessionState) {
+        guard state != lastReportedState else { return }
+        lastReportedState = state
+        stateHandler?(state)
     }
 }

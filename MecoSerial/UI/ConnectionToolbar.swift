@@ -36,8 +36,8 @@ struct ConnectionToolbar: View {
             Divider()
                 .frame(height: 18)
 
-            Button(controller.isConnected ? "Stop" : "Start") {
-                if controller.isConnected {
+            Button(controller.isStarted ? "Stop" : "Start") {
+                if controller.isStarted {
                     controller.stop()
                 } else {
                     controller.start()
@@ -45,9 +45,9 @@ struct ConnectionToolbar: View {
             }
             .fixedSize()
             .help(
-                controller.isConnected
-                    ? "Close the serial port"
-                    : "Open the serial port at the current baud rate"
+                controller.isStarted
+                    ? "Close the serial port and stop reconnecting"
+                    : "Open the serial port at the current baud rate; reconnects automatically if the device resets"
             )
 
             Button("Clear Terminal") {
@@ -92,6 +92,13 @@ struct ConnectionToolbar: View {
                 .foregroundStyle(.green)
                 .font(.caption)
                 .fixedSize()
+        } else if controller.isWaitingForDevice {
+            Label("Waiting for device…", systemImage: "arrow.triangle.2.circlepath")
+                .foregroundStyle(.orange)
+                .font(.caption)
+                .fixedSize()
+                .help(controller.connectionError.map { "Reconnects when the device returns (\($0))" }
+                    ?? "Reconnects when the device returns")
         } else if let error = controller.connectionError {
             Label(error, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)

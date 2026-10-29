@@ -67,13 +67,4 @@ final class SidebarSessionStore: ObservableObject {
         sessions.removeAll()
         selectedSessionID = nil
     }
-
-    /// Drop sessions whose ports disappeared, or refresh port metadata.
-    func prune(availablePorts: [SerialPort]) {
-        let availableIDs = Set(availablePorts.map(\.id))
-        let removed = sessions.filter { !availableIDs.contains($0.port.id) }
-        for session in removed {
-            close(session.id)
-        }
-    }
 }

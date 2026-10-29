@@ -20,6 +20,7 @@
 - **Profiles** for reusable line settings across devices — built-in **Generic** (115200) and **Rockchip Preset** (1500000), plus custom profiles
 - Separate connection window per adapter — connect manually with **Start**
 - Fixed top bar with baud rate control, Start/Stop serial connection, terminal clear, and session logging (save on stop)
+- Automatic reconnect: a started session survives the device resetting or re-enumerating on USB and reopens the port as soon as it returns, so boot messages are not missed
 - Baud presets up to 1.5 Mbps plus manual entry (commits on Enter, focus loss, or preset pick)
 - Ghostty terminal surface for fast VT100/xterm rendering
 
@@ -92,7 +93,7 @@ The app is intentionally **not sandboxed** so it can open local serial device no
 3. In device settings, pick a **Profile** (Generic 115200 or Rockchip Preset 1500000) to fill line settings instantly, or use **Save as Profile…** to store the current settings for other devices. Manage custom profiles in **MecoSerial → Settings…**.
 4. Click **Open** (or double-click a row) to open a terminal window — the port stays disconnected until you press **Start**.
 5. Adjust baud from the top bar; pick a preset or type any rate from 1 to 1,500,000 (applied on Enter, click-away, or preset selection). Baud changes in the connection window are also saved for that device.
-6. Use **Stop** / **Start** to close or reopen the serial port without closing the window.
+6. Use **Stop** / **Start** to close or reopen the serial port without closing the window. While started, the session keeps the port: if the device disappears (reset, unplug), the status shows **Waiting for device…** and the port reopens automatically when it comes back. Its tab and sidebar row stay put in the meantime.
 7. Use **Clear Terminal** to clear the Ghostty surface without closing the serial port.
 8. Use **Start Logging** to capture received console output in memory, then **Stop Logging** to choose a file and save the transcript.
 

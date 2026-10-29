@@ -6,6 +6,9 @@ import MecoSerialBridgeProtocol
 @MainActor
 final class ConnectionController: ObservableObject {
     @Published private(set) var isConnected = false
+    /// Started by the user; stays true while the device is away so the
+    /// session reconnects when it returns.
+    @Published private(set) var isStarted = false
     @Published private(set) var connectionError: String?
     @Published var baudRate: Int
     @Published private(set) var isLogging = false
@@ -18,7 +21,6 @@ final class ConnectionController: ObservableObject {
     private let serialSession: SerialSession
     private let settingsStore = DeviceSettingsStore.shared
     private let logger = SessionLogger()
-    private var shouldBeConnected = false
     private let mcpRXBuffer = MCPRXBuffer()
 
     var mcpBufferedByteCount: Int {
@@ -64,10 +66,10 @@ final class ConnectionController: ObservableObject {
                     self?.handleReceive(data)
                 }
             },
-            state: { [weak self] connected, error in
-                Task { @MainActor in
-                    self?.isConnected = connected
-                    self?.connectionError = error
+            state: { [weak self] state in
+                // main.async keeps state changes in the order they happened.
+                DispatchQueue.main.async {
+                    self?.apply(state)
                 }
             }
         )
@@ -77,14 +79,39 @@ final class ConnectionController: ObservableObject {
         let latest = settingsStore.settings(for: port.id)
         baudRate = latest.baudRate
         serialSession.applySettings(latest)
-        shouldBeConnected = true
+        guard !isStarted else { return }
+        isStarted = true
         connectionError = nil
-        openIfDesired()
+        serialSession.open()
     }
 
     func stop() {
-        shouldBeConnected = false
+        isStarted = false
         serialSession.close()
+    }
+
+    var isWaitingForDevice: Bool {
+        isStarted && !isConnected
+    }
+
+    private func apply(_ state: SerialSessionState) {
+        switch state {
+        case .connected:
+            isConnected = true
+            connectionError = nil
+        case let .waiting(error):
+            isConnected = false
+            connectionError = error
+        case let .closed(error):
+            isConnected = false
+            connectionError = error
+            // stop() already cleared isStarted; a late .closed(nil) from it
+            // must not cancel a start() that followed. Only a failure that
+            // made the session give up stops it here.
+            if error != nil {
+                isStarted = false
+            }
+        }
     }
 
     /// Clears the local screen and scrollback; nothing is sent to the device.
@@ -191,7 +218,7 @@ final class ConnectionController: ObservableObject {
     }
 
     func shutdown() {
-        shouldBeConnected = false
+        isStarted = false
         serialSession.close()
         if isLogging {
             stopLoggingAndSave()
@@ -224,11 +251,6 @@ final class ConnectionController: ObservableObject {
         } catch {
             connectionError = error.localizedDescription
         }
-    }
-
-    private func openIfDesired() {
-        guard shouldBeConnected, !isConnected else { return }
-        serialSession.open()
     }
 
     private func handleReceive(_ data: Data) {
