@@ -113,7 +113,7 @@ ls -l "$HOME/.local/bin/meco-serial-mcp"            # 常见安装位置
 ls -l <repo-dir>/mcp/.build/release/meco-serial-mcp # 直接构建产物
 ```
 
-> Resolve the path at runtime — never assume `/Users/jieli/...`.
+> Resolve the path at runtime — never assume another user's `/Users/<name>/...` path.
 
 ---
 
