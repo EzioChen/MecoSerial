@@ -9,6 +9,10 @@
   本仓库是 <a href="https://github.com/HeyMeco/MecoSerial">HeyMeco/MecoSerial</a> 的 Fork，在原版基础上增强了 MCP 串口调试能力，便于 AI Agent 读取设备日志。
 </p>
 
+<p align="center">
+  <a href="INSTALL.md"><b>安装步骤 / Installation Guide</b></a> — 在任意 Mac 上从零搭建（前置条件、构建、注册 MCP、验证）
+</p>
+
 <h3 align="center">Fork 增强 / Fork enhancements</h3>
 
 <p align="center">
