@@ -10,6 +10,7 @@ public enum BridgeMethod: String, Codable, Sendable {
     case write
     case writeHex = "write_hex"
     case read
+    case tail
     case waitFor = "wait_for"
     case applySettings = "apply_settings"
     case sessionStatus = "session_status"
@@ -40,6 +41,11 @@ public struct BridgeParams: Codable, Sendable {
     public var hex: String?
     public var lineEnding: LineEnding?
     public var maxBytes: Int?
+    public var maxLines: Int?
+    public var stripANSI: Bool?
+    public var collapseRepeats: Bool?
+    public var contextLines: Int?
+    public var includeHostTime: Bool?
     public var pattern: String?
     public var useRegex: Bool?
     public var timeoutMs: Int?
@@ -52,6 +58,11 @@ public struct BridgeParams: Codable, Sendable {
         case hex
         case lineEnding = "line_ending"
         case maxBytes = "max_bytes"
+        case maxLines = "max_lines"
+        case stripANSI = "strip_ansi"
+        case collapseRepeats = "collapse_repeats"
+        case contextLines = "context_lines"
+        case includeHostTime = "include_host_time"
         case pattern
         case useRegex = "use_regex"
         case timeoutMs = "timeout_ms"
@@ -65,6 +76,11 @@ public struct BridgeParams: Codable, Sendable {
         hex: String? = nil,
         lineEnding: LineEnding? = nil,
         maxBytes: Int? = nil,
+        maxLines: Int? = nil,
+        stripANSI: Bool? = nil,
+        collapseRepeats: Bool? = nil,
+        contextLines: Int? = nil,
+        includeHostTime: Bool? = nil,
         pattern: String? = nil,
         useRegex: Bool? = nil,
         timeoutMs: Int? = nil,
@@ -76,6 +92,11 @@ public struct BridgeParams: Codable, Sendable {
         self.hex = hex
         self.lineEnding = lineEnding
         self.maxBytes = maxBytes
+        self.maxLines = maxLines
+        self.stripANSI = stripANSI
+        self.collapseRepeats = collapseRepeats
+        self.contextLines = contextLines
+        self.includeHostTime = includeHostTime
         self.pattern = pattern
         self.useRegex = useRegex
         self.timeoutMs = timeoutMs
@@ -122,6 +143,7 @@ public struct BridgeResult: Codable, Sendable {
     public var text: String?
     public var hex: String?
     public var matched: Bool?
+    public var truncated: Bool?
     public var status: BridgeSessionStatus?
 
     public init(
@@ -133,6 +155,7 @@ public struct BridgeResult: Codable, Sendable {
         text: String? = nil,
         hex: String? = nil,
         matched: Bool? = nil,
+        truncated: Bool? = nil,
         status: BridgeSessionStatus? = nil
     ) {
         self.ok = ok
@@ -143,6 +166,7 @@ public struct BridgeResult: Codable, Sendable {
         self.text = text
         self.hex = hex
         self.matched = matched
+        self.truncated = truncated
         self.status = status
     }
 }

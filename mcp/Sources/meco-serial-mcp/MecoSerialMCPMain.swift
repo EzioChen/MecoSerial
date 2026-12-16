@@ -57,17 +57,35 @@ struct MecoSerialMCPMain {
                 ),
                 tool(
                     "read",
-                    "Read buffered RX data from the MCP tee buffer.",
+                    "Incrementally read buffered RX text. Consumes only the returned lines; defaults to 200 lines / 64 KiB and strips ANSI. max_lines=0 removes the line cap (byte cap still applies).",
                     properties: sessionSelectorProperties.merging([
-                        "max_bytes": integerProperty("Maximum bytes to read."),
+                        "max_bytes": integerProperty("Maximum bytes to read (default 65536)."),
+                        "max_lines": integerProperty("Maximum complete lines to read (default 200)."),
+                        "strip_ansi": booleanProperty("Remove ANSI escapes (default true)."),
+                        "collapse_repeats": booleanProperty("Collapse consecutive identical lines (default false)."),
+                        "include_host_time": booleanProperty("Prefix each returned line with [HOST HH:mm:ss.SSS] (default false; use when aligning device clock drift)."),
+                    ]) { $1 }
+                ),
+                tool(
+                    "tail",
+                    "Peek the newest buffered lines without consuming them. Cheap status check.",
+                    properties: sessionSelectorProperties.merging([
+                        "max_lines": integerProperty("Newest lines to return (default 100)."),
+                        "max_bytes": integerProperty("Maximum bytes to return (default 32768)."),
+                        "strip_ansi": booleanProperty("Remove ANSI escapes (default true)."),
+                        "collapse_repeats": booleanProperty("Collapse consecutive identical lines (default true)."),
+                        "include_host_time": booleanProperty("Prefix each returned line with [HOST HH:mm:ss.SSS] (default true)."),
                     ]) { $1 }
                 ),
                 tool(
                     "wait_for",
-                    "Wait until incoming data matches a substring or regex.",
+                    "Wait until incoming data matches a substring or regex. Returns only the matching line plus optional context; consumes through the returned block.",
                     properties: sessionSelectorProperties.merging([
                         "pattern": stringProperty("Substring or regex to match."),
                         "use_regex": booleanProperty("Treat pattern as regex."),
+                        "context_lines": integerProperty("Lines of context before and after the match (default 0)."),
+                        "strip_ansi": booleanProperty("Remove ANSI escapes (default true)."),
+                        "include_host_time": booleanProperty("Prefix each returned line with [HOST HH:mm:ss.SSS] (default true)."),
                         "timeout_ms": integerProperty("Timeout in milliseconds."),
                     ]) { $1 },
                     required: ["pattern"]
@@ -189,8 +207,23 @@ struct MecoSerialMCPMain {
 
         case "read":
             var params = sessionParams(from: args)
-            params.maxBytes = parseOptionalInt(args["max_bytes"])
+            let maxLines = parseOptionalInt(args["max_lines"]) ?? 200
+            params.maxLines = maxLines > 0 ? maxLines : nil
+            params.maxBytes = parseOptionalInt(args["max_bytes"]) ?? (64 * 1024)
+            params.stripANSI = parseOptionalBool(args["strip_ansi"]) ?? true
+            params.collapseRepeats = parseOptionalBool(args["collapse_repeats"]) ?? false
+            params.includeHostTime = parseOptionalBool(args["include_host_time"]) ?? false
             let result = try await client.call(.read, params: params)
+            return result.text ?? ""
+
+        case "tail":
+            var params = sessionParams(from: args)
+            params.maxLines = parseOptionalInt(args["max_lines"]) ?? 100
+            params.maxBytes = parseOptionalInt(args["max_bytes"]) ?? (32 * 1024)
+            params.stripANSI = parseOptionalBool(args["strip_ansi"]) ?? true
+            params.collapseRepeats = parseOptionalBool(args["collapse_repeats"]) ?? true
+            params.includeHostTime = parseOptionalBool(args["include_host_time"]) ?? true
+            let result = try await client.call(.tail, params: params)
             return result.text ?? ""
 
         case "wait_for":
@@ -198,8 +231,15 @@ struct MecoSerialMCPMain {
             params.pattern = try requiredString(args, key: "pattern")
             params.useRegex = parseBool(args["use_regex"])
             params.timeoutMs = parseOptionalInt(args["timeout_ms"]) ?? 5_000
+            params.contextLines = parseOptionalInt(args["context_lines"]) ?? 0
+            params.stripANSI = parseOptionalBool(args["strip_ansi"]) ?? true
+            params.includeHostTime = parseOptionalBool(args["include_host_time"]) ?? true
             let result = try await client.call(.waitFor, params: params)
-            return encodeJSON(WaitForResponse(matched: result.matched ?? false, text: result.text ?? ""))
+            return encodeJSON(WaitForResponse(
+                matched: result.matched ?? false,
+                text: result.text ?? "",
+                truncated: result.truncated ?? false
+            ))
 
         case "apply_settings":
             var params = sessionParams(from: args)
@@ -225,6 +265,7 @@ struct MecoSerialMCPMain {
     private struct WaitForResponse: Encodable {
         let matched: Bool
         let text: String
+        let truncated: Bool
     }
 
     private static func sessionParams(from args: [String: Value]) -> BridgeParams {
@@ -243,6 +284,10 @@ struct MecoSerialMCPMain {
     }
 
     private static func parseBool(_ value: Value?) -> Bool {
+        parseOptionalBool(value) ?? false
+    }
+
+    private static func parseOptionalBool(_ value: Value?) -> Bool? {
         switch value {
         case let .bool(flag):
             return flag
@@ -251,7 +296,7 @@ struct MecoSerialMCPMain {
         case let .int(number):
             return number != 0
         default:
-            return false
+            return nil
         }
     }
 
@@ -285,7 +330,7 @@ struct MecoSerialMCPMain {
 
     private static func encodeJSON<T: Encodable>(_ value: T) -> String {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8) else {
             return "{}"
         }

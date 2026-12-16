@@ -80,11 +80,38 @@ enum MCPBridgeHandler {
             guard let controller = registered.controller else {
                 throw BridgeHandlerError.notFound("Session controller is unavailable.")
             }
-            let data = controller.mcpRead(maxBytes: request.params?.maxBytes)
-            return BridgeResult(
-                text: String(decoding: data, as: UTF8.self),
-                hex: data.map { String(format: "%02X", $0) }.joined(separator: " ")
+            let outcome = controller.mcpRead(
+                maxBytes: request.params?.maxBytes,
+                maxLines: request.params?.maxLines,
+                includeHostTime: request.params?.includeHostTime ?? false
             )
+            let text = BridgeTextFilter.apply(
+                String(decoding: outcome.data, as: UTF8.self),
+                stripANSI: request.params?.stripANSI ?? true,
+                collapseRepeats: request.params?.collapseRepeats ?? false
+            )
+            return BridgeResult(
+                text: text,
+                hex: outcome.data.map { String(format: "%02X", $0) }.joined(separator: " "),
+                truncated: outcome.truncated
+            )
+
+        case .tail:
+            let registered = try resolveRegistered(from: request.params)
+            guard let controller = registered.controller else {
+                throw BridgeHandlerError.notFound("Session controller is unavailable.")
+            }
+            let outcome = controller.mcpTail(
+                maxLines: request.params?.maxLines ?? 100,
+                maxBytes: request.params?.maxBytes,
+                includeHostTime: request.params?.includeHostTime ?? true
+            )
+            let text = BridgeTextFilter.apply(
+                String(decoding: outcome.data, as: UTF8.self),
+                stripANSI: request.params?.stripANSI ?? true,
+                collapseRepeats: request.params?.collapseRepeats ?? true
+            )
+            return BridgeResult(text: text, truncated: outcome.truncated)
 
         case .waitFor:
             let registered = try resolveRegistered(from: request.params)
@@ -97,9 +124,16 @@ enum MCPBridgeHandler {
             let outcome = try await controller.mcpWaitFor(
                 pattern: pattern,
                 useRegex: useRegex,
-                timeoutMs: timeoutMs
+                timeoutMs: timeoutMs,
+                contextLines: request.params?.contextLines ?? 0,
+                includeHostTime: request.params?.includeHostTime ?? true
             )
-            return BridgeResult(text: outcome.text, matched: outcome.matched)
+            let text = BridgeTextFilter.apply(
+                outcome.text,
+                stripANSI: request.params?.stripANSI ?? true,
+                collapseRepeats: false
+            )
+            return BridgeResult(text: text, matched: outcome.matched, truncated: outcome.truncated)
 
         case .applySettings:
             let registered = try resolveRegistered(from: request.params)

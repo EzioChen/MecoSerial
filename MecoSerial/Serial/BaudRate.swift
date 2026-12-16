@@ -2,7 +2,7 @@ import Foundation
 
 enum BaudRate {
     static let minimum = 1
-    static let maximum = 1_500_000
+    static let maximum = 2_000_000
     static let `default` = 115_200
 
     static let presets: [Int] = [
@@ -20,6 +20,7 @@ enum BaudRate {
         921_600,
         1_000_000,
         1_500_000,
+        2_000_000,
     ]
 
     static func clamp(_ value: Int) -> Int {

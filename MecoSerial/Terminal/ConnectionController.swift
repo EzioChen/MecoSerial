@@ -22,6 +22,7 @@ final class ConnectionController: ObservableObject {
     private let settingsStore = DeviceSettingsStore.shared
     private let logger = SessionLogger()
     private let mcpRXBuffer = MCPRXBuffer()
+    private var lineTimestampPrefixer = LineTimestampPrefixer()
 
     var mcpBufferedByteCount: Int {
         mcpRXBuffer.bufferedByteCount
@@ -82,6 +83,7 @@ final class ConnectionController: ObservableObject {
         guard !isStarted else { return }
         isStarted = true
         connectionError = nil
+        lineTimestampPrefixer.reset()
         serialSession.open()
     }
 
@@ -116,6 +118,7 @@ final class ConnectionController: ObservableObject {
 
     /// Clears the local screen and scrollback; nothing is sent to the device.
     func resetTerminal() {
+        lineTimestampPrefixer.reset()
         if !terminalState.performBindingAction("clear_screen") {
             terminalSession.receive("\u{1b}[H\u{1b}[2J\u{1b}[3J")
         }
@@ -172,11 +175,37 @@ final class ConnectionController: ObservableObject {
         serialSession.write(bytes)
     }
 
-    func mcpRead(maxBytes: Int? = nil) -> Data {
-        mcpRXBuffer.read(maxBytes: maxBytes)
+    func mcpRead(
+        maxBytes: Int? = nil,
+        maxLines: Int? = nil,
+        includeHostTime: Bool = false
+    ) -> (data: Data, truncated: Bool) {
+        mcpRXBuffer.readLines(
+            maxLines: maxLines,
+            maxBytes: maxBytes,
+            includeHostTime: includeHostTime
+        )
     }
 
-    func mcpWaitFor(pattern: String, useRegex: Bool, timeoutMs: Int) async throws -> (matched: Bool, text: String) {
+    func mcpTail(
+        maxLines: Int,
+        maxBytes: Int? = nil,
+        includeHostTime: Bool = true
+    ) -> (data: Data, truncated: Bool) {
+        mcpRXBuffer.tailLines(
+            maxLines: maxLines,
+            maxBytes: maxBytes,
+            includeHostTime: includeHostTime
+        )
+    }
+
+    func mcpWaitFor(
+        pattern: String,
+        useRegex: Bool,
+        timeoutMs: Int,
+        contextLines: Int = 0,
+        includeHostTime: Bool = true
+    ) async throws -> (matched: Bool, text: String, truncated: Bool) {
         guard !pattern.isEmpty else {
             throw BridgeHandlerError.invalidParams("pattern must not be empty.")
         }
@@ -185,25 +214,27 @@ final class ConnectionController: ObservableObject {
         let deadline = ContinuousClock.now + .milliseconds(timeout)
 
         while ContinuousClock.now < deadline {
-            let snapshot = mcpRXBuffer.snapshotFromReadCursor()
-            if matches(snapshot, pattern: pattern, useRegex: useRegex) {
-                let data = mcpRXBuffer.read(maxBytes: nil)
-                let text = String(decoding: data, as: UTF8.self)
-                return (true, text)
+            let outcome = mcpRXBuffer.matchBlock(
+                pattern: pattern,
+                useRegex: useRegex,
+                contextLines: contextLines,
+                maxBytes: 16 * 1024,
+                includeHostTime: includeHostTime
+            )
+            if outcome.matched {
+                return (true, outcome.text, outcome.truncated)
             }
             try await Task.sleep(for: .milliseconds(25))
         }
 
-        let trailing = mcpRXBuffer.snapshotFromReadCursor()
-        return (false, trailing)
-    }
-
-    private func matches(_ text: String, pattern: String, useRegex: Bool) -> Bool {
-        if useRegex {
-            return (try? NSRegularExpression(pattern: pattern))
-                .map { $0.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil } ?? false
-        }
-        return text.contains(pattern)
+        // On timeout, hand back a small tail for diagnosis without consuming
+        // the buffer, so a later wait/read still sees the data.
+        let tail = mcpRXBuffer.tailLines(
+            maxLines: 20,
+            maxBytes: 4 * 1024,
+            includeHostTime: includeHostTime
+        )
+        return (false, String(decoding: tail.data, as: UTF8.self), tail.truncated)
     }
 
     func toggleLogging() {
@@ -254,9 +285,21 @@ final class ConnectionController: ObservableObject {
     }
 
     private func handleReceive(_ data: Data) {
-        logger.logRX(data)
-        mcpRXBuffer.append(data)
-        terminalSession.receive(data)
+        let now = Date()
+        let displayData: Data
+        let logData: Data
+        if AppSettingsStore.shared.timestampLinesEnabled {
+            let chunk = lineTimestampPrefixer.process(data, at: now)
+            displayData = chunk.display
+            logData = chunk.log
+        } else {
+            lineTimestampPrefixer.reset()
+            displayData = data
+            logData = data
+        }
+        logger.logRX(logData)
+        mcpRXBuffer.append(data, at: now)
+        terminalSession.receive(displayData)
     }
 
     private func defaultLogFileName() -> String {

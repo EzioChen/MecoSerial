@@ -12,6 +12,9 @@ final class SessionLogger: @unchecked Sendable {
 
     /// Soft cap so a long session cannot grow without bound.
     private let maxBufferBytes = 32 * 1024 * 1024
+    /// Trim in batches: copying the whole buffer on every RX chunk at high
+    /// baud rates burns the CPU and allocates for no benefit.
+    private let trimSlackBytes = 4 * 1024 * 1024
 
     var bufferedByteCount: Int {
         queue.sync { buffer.count }
@@ -59,8 +62,8 @@ final class SessionLogger: @unchecked Sendable {
         queue.async {
             guard self.isLogging else { return }
             self.buffer.append(data)
-            if self.buffer.count > self.maxBufferBytes {
-                self.buffer = Data(self.buffer.suffix(self.maxBufferBytes))
+            if self.buffer.count > self.maxBufferBytes + self.trimSlackBytes {
+                self.buffer.removeFirst(self.buffer.count - self.maxBufferBytes)
             }
         }
     }

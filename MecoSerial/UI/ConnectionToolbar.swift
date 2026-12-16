@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConnectionToolbar: View {
     @ObservedObject var controller: ConnectionController
+    @ObservedObject private var appSettings = AppSettingsStore.shared
     @State private var showingSettings = false
 
     var body: some View {
@@ -32,6 +33,16 @@ struct ConnectionToolbar: View {
                 controller.applyBaudRate(rate)
             }
             .layoutPriority(1)
+
+            Divider()
+                .frame(height: 18)
+
+            Toggle(isOn: $appSettings.timestampLinesEnabled) {
+                Image(systemName: "clock")
+            }
+            .toggleStyle(.button)
+            .help("Prefix each line with the Mac's current time (HOST, coloured); device output stays raw")
+            .accessibilityLabel("Timestamp each line")
 
             Divider()
                 .frame(height: 18)
