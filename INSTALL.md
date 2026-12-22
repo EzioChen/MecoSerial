@@ -1,11 +1,13 @@
 # MecoSerial 安装步骤 / Installation Guide
 
 本指南把 `meco-serial-console` skill 的**前置条件**展开为一份可照做的安装步骤，
-让这台 MecoSerial（尤其是带 AI Agent MCP 增强的 Fork）能在**任意一台 Mac** 上跑起来。
+让这台 MecoSerial（尤其是带 AI Agent MCP 增强的 Fork）连同 `sim-use` 真机 UI 自动化
+能在**任意一台 Mac** 上跑起来，覆盖 **iOS 与 Android 真机/模拟器**调试。
 
 This guide expands the **preconditions** of the `meco-serial-console` skill into a
 step-by-step install procedure, so this MecoSerial fork (with the agent-friendly
-MCP enhancements) works on **any Mac**.
+MCP enhancements) and `sim-use` UI automation work on **any Mac**, covering both
+**iOS and Android** physical devices / emulators.
 
 > 约定：所有路径使用 `$HOME` 或 `<占位符>`。请把 `<仓库目录>` 替换为你实际 clone 的位置。
 > 全程不要照抄别人机器上的 `/Users/xxx/...` 绝对路径。
@@ -19,12 +21,21 @@ MCP enhancements) works on **any Mac**.
 
 | 项目 / Item | 要求 / Requirement |
 |-------------|--------------------|
-| 操作系统 / OS | **macOS 13+** |
-| 开发工具 / Toolchain | **Xcode 26+**（含 Swift 与 `xcodebuild`） |
+| 操作系统 / OS | **macOS 14+**（`sim-use` 要求 Sonoma；仅用 MecoSerial 则 13+） |
+| 开发工具 / Toolchain | **Xcode 26+**（含 Swift、`xcodebuild`、`devicectl`） |
+| UI 自动化 / UI automation | **`sim-use` >= 0.16.0**（iOS + Android 同一工具，见第 7 节） |
+| iOS 日志工具 / iOS logs | `libimobiledevice`（提供 `idevicesyslog`）：`brew install libimobiledevice` |
+| Android 工具（可选）/ Android tools | Android SDK platform-tools（`adb`）：`brew install android-platform-tools` |
 | 硬件 / Hardware | USB/UART 适配器（CH340、CP210x、FTDI 等）+ 对应驱动 + 目标设备 |
 | AI 客户端（可选）/ AI client (optional) | Claude Code、Cursor、Codex 或 WorkBuddy，用于调用 MCP 工具 |
 
 MecoSerial 故意**不做沙盒**，以便打开本地串口设备节点；这也是它能被 MCP 桥接的前提。
+
+真机额外要求 / Extra physical-device requirements：
+- **iOS**：已配对、信任、解锁、开启开发者模式；前台 App 需**开发签名且 `get-task-allow=true`**
+  （Ad Hoc / TestFlight / App Store / 系统 App 不支持 `sim-use` UI 树与点击）。
+- **Android**：开启开发者选项 → USB 调试，数据线连接并允许本机调试；首次按第 7 节执行
+  `sim-use android init` 完成设备端桥接 APK 与无障碍授权。
 
 ---
 
@@ -155,7 +166,48 @@ claude mcp list | grep meco-serial   # 验证
 
 ---
 
-## 7. 验证安装 / Verify
+## 7. 安装 sim-use（真机 UI 自动化 + Android 桥接）/ Install sim-use
+
+`sim-use`（Apache-2.0，`https://github.com/lycorp-jp/sim-use`）同时支持 **iOS 模拟器、
+iOS 真机、Android 模拟器与 Android 真机**，Android 无需另装 scrcpy / uiautomator2。
+
+```bash
+# 7.1 安装（若报 untrusted tap，先执行 brew trust lycorp-jp/tap）
+brew tap lycorp-jp/tap
+brew install lycorp-jp/tap/sim-use
+sim-use --version                 # 需 >= 0.16.0；升级用 brew upgrade lycorp-jp/tap/sim-use
+
+# 7.2 安装官方 sim-use skill 到 AI 客户端（自动探测 Claude Code / AGENTS 类目录）
+sim-use init
+# 指定目录：sim-use init --dest "$HOME/.workbuddy/skills"（--force 覆盖更新）
+
+# 7.3 预检（随 brew 包附带官方 preflight.py）
+PREFLIGHT="$(brew --prefix)/Cellar/sim-use/$(brew list --versions sim-use | awk '{print $2}')/libexec/SimUse_SimUse.bundle/Contents/Resources/skills/sim-use/scripts/preflight.py"
+python3 "$PREFLIGHT"
+# 手工等价三步：sim-use --version && sim-use devices && sim-use ui --device <UDID>
+
+# 7.4 daemon 卡死时重置（平时按需自动启动）
+sim-use daemon status
+sim-use daemon stop --all
+```
+
+**Android 真机/模拟器一次性初始化**（每台设备执行一次）：
+设备端 bridge APK（`sim-use-device-bridge.apk`）已随 sim-use 打包，无需另行下载。
+
+```bash
+brew install android-platform-tools       # 若尚未安装 adb
+adb devices -l                            # 确认 serial（真机或 emulator-5554）
+sim-use android init --device <serial>    # 安装 bridge APK + 无障碍授权 + auth token + port forward
+sim-use android ping --device <serial>    # 验证 bridge 与协议版本
+sim-use android devices                   # 也可 sim-use devices 统一列出三端设备
+```
+
+> Run `sim-use android init --device <serial>` once per Android device to install the
+> bundled device-bridge APK and grant accessibility access. Re-run if `android ping` fails.
+
+---
+
+## 8. 验证安装 / Verify
 
 1. app 在运行、socket 存在（第 3 步）。
 2. 客户端已注册并重启（第 6 步）。
@@ -168,13 +220,15 @@ list_ports      # 应列出 /dev/cu.* 适配器
 
 4. 建立会话后才有 RX 数据：复用 `list_sessions` 里的会话，或 `open_session` → `connect`。
 5. 读日志先用非消耗方式：`tail`，需要等待特定输出用 `wait_for`。
+6. 校验 UI 自动化：`sim-use devices`，然后 `sim-use ui --device <UDID>`（Android 用
+   `sim-use android ui --device <serial>`），能读出界面 outline 即就绪。
 
 > Establish a session before expecting data: reuse one from `list_sessions`, or
 > `open_session` then `connect`. Start with `tail`/`session_status`, not `read`.
 
 ---
 
-## 8. 常见问题 / Troubleshooting
+## 9. 常见问题 / Troubleshooting
 
 | 症状 / Symptom | 原因与处理 / Cause & action |
 |----------------|------------------------------|
@@ -185,10 +239,16 @@ list_ports      # 应列出 /dev/cu.* 适配器
 | 端口被占用 / Port busy | 其他 app 占用了 `/dev/cu.*`；关闭它或换节点 |
 | 已连接但无数据 | 波特率错误、设备空闲或选错端口 |
 | `Could not set baud rate` | 适配器驱动不支持该速率；降低波特率 |
+| `sim-use: command not found` / 版本过低 | 按第 7 节安装或升级 `lycorp-jp/tap/sim-use`（需 >= 0.16.0） |
+| Homebrew `untrusted tap` | 先 `brew trust lycorp-jp/tap` 再安装 |
+| sim-use preflight 失败 / `ui` 卡死 | `sim-use daemon stop --all` 后重试；iOS 真机确认已解锁、开发者模式、开发签名 `get-task-allow=true` |
+| `sim-use android ping` 失败 | 重跑 `sim-use android init --device <serial>`，确认无障碍权限未被系统回收 |
+| `adb devices` 为空 | 开启 USB 调试、换数据线、点「允许 USB 调试」；或安装 `android-platform-tools` |
+| `idevicesyslog` 大量 `<private>` | 真机安装开发者「隐私日志」描述文件 |
 
 ---
 
-## 9.（可选）安装 `meco-serial-console` skill
+## 10.（可选）安装 `meco-serial-console` skill
 
 MCP server 就绪后，装上让 Agent 自动使用这些工具的 skill：
 
