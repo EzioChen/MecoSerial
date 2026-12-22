@@ -25,7 +25,8 @@ MCP enhancements) and `sim-use` UI automation work on **any Mac**, covering both
 | 开发工具 / Toolchain | **Xcode 26+**（含 Swift、`xcodebuild`、`devicectl`） |
 | UI 自动化 / UI automation | **`sim-use` >= 0.16.0**（iOS + Android 同一工具，见第 7 节） |
 | iOS 日志工具 / iOS logs | `libimobiledevice`（提供 `idevicesyslog`）：`brew install libimobiledevice` |
-| Android 工具（可选）/ Android tools | Android SDK platform-tools（`adb`）：`brew install android-platform-tools` |
+| iOS 真机触控补位 / iOS HID fallback | `pymobiledevice3`（CoreDevice HID 坐标点击/滑动/滚动）：`brew install pymobiledevice3` |
+| Android 工具（可选）/ Android tools | Android SDK platform-tools（`adb`）：`brew install android-platform-tools`；可选 `scrcpy`（屏幕镜像/鼠标操作） |
 | 硬件 / Hardware | USB/UART 适配器（CH340、CP210x、FTDI 等）+ 对应驱动 + 目标设备 |
 | AI 客户端（可选）/ AI client (optional) | Claude Code、Cursor、Codex 或 WorkBuddy，用于调用 MCP 工具 |
 
@@ -191,6 +192,19 @@ sim-use daemon status
 sim-use daemon stop --all
 ```
 
+**坐标点击 / 滑动 / 长列表滚动补位** — `sim-use` 的 `ui` 默认只返回当前可见元素，
+且 iOS 真机不支持 `swipe` / `gesture` / 坐标点击；装好下列工具后，
+`meco-serial-console` skill 的 `device-input-helper.sh` 会自动完成滚动探索与坐标换算：
+
+```bash
+brew install pymobiledevice3          # iOS 真机 CoreDevice HID（tap/drag/screenshot）
+brew install scrcpy                   # 可选：Android 屏幕镜像 + 鼠标兜底操作
+pymobiledevice3 developer core-device get-display-info   # 验证链路，打印屏幕 bounds/orientation
+```
+
+> iOS 17+ 默认走 userspace tunnel，通常无需 `sudo pymobiledevice3 remote tunneld`；
+> 多设备时可用 `--tunnel <UDID>`（依赖 tunneld）。
+
 **Android 真机/模拟器一次性初始化**（每台设备执行一次）：
 设备端 bridge APK（`sim-use-device-bridge.apk`）已随 sim-use 打包，无需另行下载。
 
@@ -222,6 +236,8 @@ list_ports      # 应列出 /dev/cu.* 适配器
 5. 读日志先用非消耗方式：`tail`，需要等待特定输出用 `wait_for`。
 6. 校验 UI 自动化：`sim-use devices`，然后 `sim-use ui --device <UDID>`（Android 用
    `sim-use android ui --device <serial>`），能读出界面 outline 即就绪。
+7. 校验坐标/滚动兜底：`pymobiledevice3 developer core-device get-display-info`
+   （iOS 真机，应输出 bounds 与 orientation）；`adb devices -l`（Android）。
 
 > Establish a session before expecting data: reuse one from `list_sessions`, or
 > `open_session` then `connect`. Start with `tail`/`session_status`, not `read`.
@@ -245,6 +261,9 @@ list_ports      # 应列出 /dev/cu.* 适配器
 | `sim-use android ping` 失败 | 重跑 `sim-use android init --device <serial>`，确认无障碍权限未被系统回收 |
 | `adb devices` 为空 | 开启 USB 调试、换数据线、点「允许 USB 调试」；或安装 `android-platform-tools` |
 | `idevicesyslog` 大量 `<private>` | 真机安装开发者「隐私日志」描述文件 |
+| 目标按钮不在 `sim-use ui` 中（可能在长列表底部） | `ui` 只给可见元素；先滚动到视口内再重新 `ui`（skill A3.5 有完整探索协议） |
+| iOS 真机需要坐标点击/滑动但 sim-use 拒绝 | 用 `brew install pymobiledevice3` + skill 内 `device-input-helper.sh`（CoreDevice HID） |
+| `pymobiledevice3 ... Unable to connect to tunneld` | 去掉 `--tunnel` 走默认 userspace tunnel；多设备需 `--tunnel <UDID>` 时先启动 `sudo pymobiledevice3 remote tunneld` |
 
 ---
 
